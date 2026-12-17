@@ -1,0 +1,7 @@
+.agents/
+.specify/*
+!.specify/memory/
+.specify/memory/*
+!.specify/memory/constitution.md
+node_modules/
+dist/
