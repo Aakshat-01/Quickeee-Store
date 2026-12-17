@@ -134,6 +134,13 @@ export function CheckoutScreen() {
           ? Boolean(selectedBank)
           : codAllowed;
 
+  const showUpiError =
+    !upiValid && (upiTouched || upiId.trim().length > 0);
+  const payButtonLabel =
+    paymentMode === 'cod'
+      ? `Place Order — ${formatINR(breakdown.payable)}`
+      : `Pay ${formatINR(breakdown.payable)}`;
+
   const canPay =
     Boolean(selectedAddress) && isSelectedMethodValid && !isProcessing;
 
@@ -683,14 +690,19 @@ export function CheckoutScreen() {
                     placeholder="name@bank"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-invalid={upiTouched && !upiValid ? 'true' : 'false'}
+                    aria-invalid={showUpiError ? 'true' : 'false'}
+                    aria-describedby={showUpiError ? 'upi-id-error' : undefined}
                     className="mt-1.5 min-h-[44px] w-full border-2 border-ink bg-cream px-3.5 font-mono text-sm text-ink placeholder:text-ink-muted"
                   />
                   <p className="mt-1.5 font-mono text-[11px] text-ink-muted">
                     Enter your UPI handle (use fail@upi to simulate a declined payment).
                   </p>
-                  {upiTouched && !upiValid && (
-                    <p role="alert" className="mt-1 font-mono text-xs text-danger">
+                  {showUpiError && (
+                    <p
+                      id="upi-id-error"
+                      role="alert"
+                      className="mt-1 font-mono text-xs text-danger"
+                    >
                       Enter a valid UPI ID in handle@provider format.
                     </p>
                   )}
@@ -948,7 +960,7 @@ export function CheckoutScreen() {
                   <span>Processing Payment...</span>
                 </>
               ) : (
-                <span>Pay {formatINR(breakdown.payable)}</span>
+                <span>{payButtonLabel}</span>
               )}
             </button>
           </div>
@@ -1015,7 +1027,7 @@ export function CheckoutScreen() {
                 <span>Processing Payment...</span>
               </>
             ) : (
-              <span>Pay {formatINR(breakdown.payable)}</span>
+              <span>{payButtonLabel}</span>
             )}
           </button>
         </div>

@@ -89,7 +89,7 @@ function readInitialScreen(hasItems: boolean): Screen {
   if (typeof window === 'undefined') return 'listing';
   const hash = window.location.hash.replace('#', '');
   if (hash === 'bag' || hash === 'coupons') return hash;
-  if (hash === 'checkout' && hasItems) return 'checkout';
+  if (hash === 'checkout') return hasItems ? 'checkout' : 'bag';
   return 'listing';
 }
 
@@ -368,13 +368,21 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const hash = window.location.hash.replace('#', '') as Screen;
       if (hash === 'listing' || hash === 'bag' || hash === 'coupons') {
         dispatch({ type: 'NAVIGATE', screen: hash });
-      } else if (hash === 'checkout' && state.items.length > 0) {
-        dispatch({ type: 'NAVIGATE', screen: 'checkout' });
+      } else if (hash === 'checkout') {
+        dispatch({
+          type: 'NAVIGATE',
+          screen: state.items.length > 0 ? 'checkout' : 'bag',
+        });
+      } else if (hash === 'success') {
+        dispatch({
+          type: 'NAVIGATE',
+          screen: lastOrder ? 'success' : 'listing',
+        });
       }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [state.items.length]);
+  }, [state.items.length, lastOrder]);
 
   const resolvedItems = useMemo(
     () => resolveBagItems(state.items, CATALOG),

@@ -226,4 +226,19 @@ describe('money & breakdown calculations', () => {
     expect(validateExpiry('01/27', TEST_NOW)).toBe(true);
     expect(validateExpiry('13/27', TEST_NOW)).toBe(false);
   });
+
+  it('clears bag items, applied coupon, and returns to listing on RESET_AFTER_ORDER', () => {
+    const initialState: CartState = {
+      screen: 'success',
+      items: [{ recordId: 'monsoon-nocturne', variant: 'standard', quantity: 2 }],
+      appliedCouponCode: 'GROOVE200',
+      couponRemovedNotice: null,
+    };
+
+    const resetState = cartReducer(initialState, { type: 'RESET_AFTER_ORDER' });
+    expect(resetState.items).toEqual([]);
+    expect(resetState.appliedCouponCode).toBeNull();
+    expect(resetState.couponRemovedNotice).toBeNull();
+    expect(resetState.screen).toBe('listing');
+  });
 });
