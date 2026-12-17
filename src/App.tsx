@@ -1,6 +1,7 @@
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { BagScreen } from './screens/BagScreen';
+import { CouponsScreen } from './screens/CouponsScreen';
 import { ListingScreen } from './screens/ListingScreen';
 import { CartProvider, useCart } from './store/cartStore';
 
@@ -16,6 +17,8 @@ function StorefrontShell() {
           <ListingScreen />
         ) : screen === 'bag' ? (
           <BagScreen />
+        ) : screen === 'coupons' ? (
+          <CouponsScreen />
         ) : (
           <section className="mx-auto max-w-2xl px-4 py-12">
             <div className="border-2 border-ink bg-paper p-6 shadow-[4px_4px_0px_#141210]">
@@ -23,7 +26,7 @@ function StorefrontShell() {
                 Return to Your Bag
               </h1>
               <p className="mt-2 text-sm text-ink-muted">
-                Review your selected pressings or continue browsing the vinyl catalog.
+                Review your selected pressings or apply an offer before checkout.
               </p>
               <button
                 type="button"

@@ -56,7 +56,7 @@ export function ListingScreen() {
 
   useEffect(() => {
     if (!addedNotice) return;
-    const timer = window.setTimeout(() => setAddedNotice(null), 4000);
+    const timer = window.setTimeout(() => setAddedNotice(null), 7000);
     return () => window.clearTimeout(timer);
   }, [addedNotice]);
 
@@ -109,7 +109,7 @@ export function ListingScreen() {
     <section className="mx-auto w-full max-w-6xl px-4 py-6 sm:py-8">
       <div className="border-b-2 border-ink pb-5">
         <p className="font-mono text-xs uppercase tracking-widest text-accent">
-          Curated Wax Pressings • Free Shipping Above ₹999
+          Curated Wax Pressings • Free Delivery on Orders ₹1,000+
         </p>
         <div className="mt-1 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
           <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight sm:text-6xl">

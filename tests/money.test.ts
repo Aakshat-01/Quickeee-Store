@@ -4,6 +4,7 @@ import { COUPONS } from '../src/data/coupons';
 import { cartReducer, type CartState } from '../src/store/cartStore';
 import {
   calculateBreakdown,
+  evaluateCoupon,
   formatINR,
   getVariantPricing,
   isCodAllowed,
@@ -156,5 +157,48 @@ describe('money & breakdown calculations', () => {
         ((coloured.unitMrp - coloured.unitPrice) / coloured.unitMrp) * 100
       )
     );
+  });
+
+  it('judges coupon minimum strictly on bagSubtotal before delivery fee and rejects expired codes', () => {
+    // Boom Bap Express Standard LP = ₹799 (meets VINYL100 minOrder 799)
+    // Solaris Dub Standard LP = ₹899, while Boom Bap Express = ₹799
+    // Let's test a coupon with minOrder 1200 (WAX15) when bagSubtotal is ₹999 + ₹49 delivery = ₹1,048 payable:
+    const wax15 = COUPONS.find((c) => c.code === 'WAX15')!;
+    const belowMin = evaluateCoupon(wax15, 999, TEST_NOW);
+    expect(belowMin.eligible).toBe(false);
+    expect(belowMin.reason).toBe('Add ₹201 more to unlock');
+
+    // Expired coupon MONSOON25 is ineligible even when subtotal exceeds its ₹999 minimum
+    const expired = COUPONS.find((c) => c.code === 'MONSOON25')!;
+    const expiredEval = evaluateCoupon(expired, 2000, TEST_NOW);
+    expect(expiredEval.eligible).toBe(false);
+    expect(expiredEval.reason).toContain('Expired');
+
+    const withExpired = calculateBreakdown(
+      [{ recordId: 'midnight-raga-c-minor', variant: 'standard', quantity: 1 }],
+      CATALOG,
+      'MONSOON25',
+      COUPONS,
+      TEST_NOW
+    );
+    expect(withExpired.appliedCoupon).toBeNull();
+    expect(withExpired.couponDiscount).toBe(0);
+  });
+
+  it('allows only one active coupon at a time and returns to bag when applied', () => {
+    const initialState: CartState = {
+      screen: 'coupons',
+      items: [{ recordId: 'midnight-raga-c-minor', variant: 'standard', quantity: 1 }],
+      appliedCouponCode: 'VINYL100',
+      couponRemovedNotice: null,
+    };
+
+    const nextState = cartReducer(initialState, {
+      type: 'APPLY_COUPON',
+      code: 'WAX15',
+    });
+
+    expect(nextState.appliedCouponCode).toBe('WAX15');
+    expect(nextState.screen).toBe('bag');
   });
 });

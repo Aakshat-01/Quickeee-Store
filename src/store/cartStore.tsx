@@ -10,6 +10,9 @@ import { CATALOG, type VariantId } from '../data/catalog';
 import { COUPONS } from '../data/coupons';
 import {
   calculateBreakdown,
+  evaluateCoupon,
+  formatINR,
+  isCouponExpired,
   reconcileCouponWithBag,
   resolveBagItems,
   type PriceBreakdown,
@@ -104,6 +107,7 @@ export type CartAction =
       oldVariant: VariantId;
       newVariant: VariantId;
     }
+  | { type: 'APPLY_COUPON'; code: string }
   | { type: 'REMOVE_COUPON' }
   | { type: 'DISMISS_COUPON_NOTICE' };
 
@@ -240,6 +244,14 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
       return applyBagItemsUpdate(state, nextItems);
     }
 
+    case 'APPLY_COUPON':
+      return {
+        ...state,
+        appliedCouponCode: action.code,
+        couponRemovedNotice: null,
+        screen: 'bag',
+      };
+
     case 'REMOVE_COUPON':
       return {
         ...state,
@@ -279,6 +291,7 @@ interface CartContextValue {
     oldVariant: VariantId,
     newVariant: VariantId
   ) => void;
+  applyCoupon: (rawCode: string) => { ok: true } | { ok: false; error: string };
   removeCoupon: () => void;
   dismissCouponNotice: () => void;
 }
@@ -370,6 +383,48 @@ export function CartProvider({ children }: { children: ReactNode }) {
           oldVariant,
           newVariant,
         }),
+      applyCoupon: (rawCode) => {
+        const normalized = rawCode.trim().toUpperCase();
+        if (!normalized) {
+          return { ok: false, error: 'Enter a coupon code to apply.' };
+        }
+
+        const coupon = COUPONS.find(
+          (item) => item.code.toUpperCase() === normalized
+        );
+        if (!coupon) {
+          return {
+            ok: false,
+            error:
+              'Coupon code not recognized. Check the spelling or choose an offer below.',
+          };
+        }
+
+        if (isCouponExpired(coupon)) {
+          return {
+            ok: false,
+            error: `Coupon ${coupon.code} expired on ${coupon.expiresAt}.`,
+          };
+        }
+
+        if (breakdown.bagSubtotal <= 0) {
+          return {
+            ok: false,
+            error: 'Add at least one record to your bag before applying a coupon.',
+          };
+        }
+
+        const evaluation = evaluateCoupon(coupon, breakdown.bagSubtotal);
+        if (!evaluation.eligible) {
+          return {
+            ok: false,
+            error: `Add ${formatINR(coupon.minOrder - breakdown.bagSubtotal)} more in records to unlock ${coupon.code} (minimum subtotal ${formatINR(coupon.minOrder)}).`,
+          };
+        }
+
+        dispatch({ type: 'APPLY_COUPON', code: coupon.code });
+        return { ok: true };
+      },
       removeCoupon: () => dispatch({ type: 'REMOVE_COUPON' }),
       dismissCouponNotice: () => dispatch({ type: 'DISMISS_COUPON_NOTICE' }),
     }),
