@@ -262,3 +262,61 @@ export function reconcileCouponWithBag(
 
   return { nextCouponCode: coupon.code, removalNotice: null };
 }
+
+export type CardNetwork = 'Visa' | 'Mastercard' | 'RuPay';
+
+/** Validate UPI handle format (e.g. name@okaxis). Allows fail@upi for mock failure testing. */
+export function validateUpiId(rawUpiId: string): boolean {
+  const trimmed = rawUpiId.trim();
+  return /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(trimmed);
+}
+
+/** Group mocked card digits in fours (XXXX XXXX XXXX XXXX), capped at 16 digits. */
+export function formatCardNumberGroups(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 16);
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+}
+
+export function detectCardNetwork(rawNumber: string): CardNetwork | null {
+  const digits = rawNumber.replace(/\D/g, '');
+  if (!digits) return null;
+  if (/^(60|65|81|82|508)/.test(digits)) return 'RuPay';
+  if (/^(5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)/.test(digits)) {
+    return 'Mastercard';
+  }
+  if (/^4/.test(digits)) return 'Visa';
+  return null;
+}
+
+export function validateCardNumber(rawNumber: string): boolean {
+  const digits = rawNumber.replace(/\D/g, '');
+  return digits.length === 16;
+}
+
+export function formatExpiryInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+/** Validate MM/YY expiry and reject months strictly in the past. */
+export function validateExpiry(
+  mmYy: string,
+  now: Date = new Date()
+): boolean {
+  const match = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(mmYy.trim());
+  if (!match) return false;
+  const month = Number(match[1]);
+  const year = 2000 + Number(match[2]);
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  return year > currentYear || (year === currentYear && month >= currentMonth);
+}
+
+export function validateCvv(rawCvv: string): boolean {
+  return /^\d{3,4}$/.test(rawCvv.trim());
+}
+
+export function validateCardName(rawName: string): boolean {
+  return rawName.trim().length >= 2;
+}

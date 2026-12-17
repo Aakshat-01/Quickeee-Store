@@ -35,7 +35,7 @@ export const COUPONS: Coupon[] = [
   {
     code: 'GROOVE200',
     title: 'Crate Digger ₹200 Off',
-    description: 'Flat ₹200 off when your bag subtotal hits ₹1,499.',
+    description: 'Flat ₹200 off on orders of ₹1,499 or more.',
     type: 'flat',
     value: 200,
     minOrder: 1499,

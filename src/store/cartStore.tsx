@@ -4,10 +4,11 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useState,
   type ReactNode,
 } from 'react';
 import { CATALOG, type VariantId } from '../data/catalog';
-import { COUPONS } from '../data/coupons';
+import { COUPONS, MOCK_ADDRESSES, type Address } from '../data/coupons';
 import {
   calculateBreakdown,
   evaluateCoupon,
@@ -84,11 +85,22 @@ function readInitialPersistedState(): PersistedState {
   }
 }
 
-function readInitialScreen(): Screen {
+function readInitialScreen(hasItems: boolean): Screen {
   if (typeof window === 'undefined') return 'listing';
   const hash = window.location.hash.replace('#', '');
   if (hash === 'bag' || hash === 'coupons') return hash;
+  if (hash === 'checkout' && hasItems) return 'checkout';
   return 'listing';
+}
+
+export interface OrderConfirmation {
+  orderId: string;
+  items: ResolvedBagItem[];
+  breakdown: PriceBreakdown;
+  paymentLabel: string;
+  address: Address;
+  placedAtIso: string;
+  estimatedDeliveryIso: string;
 }
 
 export type CartAction =
@@ -109,7 +121,8 @@ export type CartAction =
     }
   | { type: 'APPLY_COUPON'; code: string }
   | { type: 'REMOVE_COUPON' }
-  | { type: 'DISMISS_COUPON_NOTICE' };
+  | { type: 'DISMISS_COUPON_NOTICE' }
+  | { type: 'RESET_AFTER_ORDER' };
 
 function applyBagItemsUpdate(
   state: CartState,
@@ -265,6 +278,14 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
         couponRemovedNotice: null,
       };
 
+    case 'RESET_AFTER_ORDER':
+      return {
+        items: [],
+        appliedCouponCode: null,
+        couponRemovedNotice: null,
+        screen: 'listing',
+      };
+
     default:
       return state;
   }
@@ -294,6 +315,14 @@ interface CartContextValue {
   applyCoupon: (rawCode: string) => { ok: true } | { ok: false; error: string };
   removeCoupon: () => void;
   dismissCouponNotice: () => void;
+  addresses: Address[];
+  selectedAddressId: string;
+  lastOrder: OrderConfirmation | null;
+  selectAddress: (addressId: string) => void;
+  addAddress: (address: Omit<Address, 'id'>) => void;
+  updateAddress: (address: Address) => void;
+  completeOrder: (paymentLabel: string) => void;
+  finishShopping: () => void;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -303,10 +332,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
     const persisted = readInitialPersistedState();
     return {
       ...persisted,
-      screen: readInitialScreen(),
+      screen: readInitialScreen(persisted.items.length > 0),
       couponRemovedNotice: null,
     };
   });
+
+  const [addresses, setAddresses] = useState<Address[]>(MOCK_ADDRESSES);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>(
+    MOCK_ADDRESSES[0].id
+  );
+  const [lastOrder, setLastOrder] = useState<OrderConfirmation | null>(null);
 
   useEffect(() => {
     try {
@@ -333,11 +368,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const hash = window.location.hash.replace('#', '') as Screen;
       if (hash === 'listing' || hash === 'bag' || hash === 'coupons') {
         dispatch({ type: 'NAVIGATE', screen: hash });
+      } else if (hash === 'checkout' && state.items.length > 0) {
+        dispatch({ type: 'NAVIGATE', screen: 'checkout' });
       }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [state.items.length]);
 
   const resolvedItems = useMemo(
     () => resolveBagItems(state.items, CATALOG),
@@ -369,7 +406,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
       appliedCouponCode: state.appliedCouponCode,
       couponRemovedNotice: state.couponRemovedNotice,
       breakdown,
-      navigate: (screen) => dispatch({ type: 'NAVIGATE', screen }),
+      navigate: (screen) => {
+        if (screen === 'checkout' && state.items.length === 0) {
+          dispatch({ type: 'NAVIGATE', screen: 'bag' });
+          return;
+        }
+        if (screen === 'success' && !lastOrder) {
+          dispatch({ type: 'NAVIGATE', screen: 'listing' });
+          return;
+        }
+        dispatch({ type: 'NAVIGATE', screen });
+      },
       addItem: (recordId, variant) =>
         dispatch({ type: 'ADD_ITEM', recordId, variant }),
       updateQuantity: (recordId, variant, quantity) =>
@@ -427,6 +474,48 @@ export function CartProvider({ children }: { children: ReactNode }) {
       },
       removeCoupon: () => dispatch({ type: 'REMOVE_COUPON' }),
       dismissCouponNotice: () => dispatch({ type: 'DISMISS_COUPON_NOTICE' }),
+      addresses,
+      selectedAddressId,
+      lastOrder,
+      selectAddress: (addressId) => setSelectedAddressId(addressId),
+      addAddress: (addressInput) => {
+        const nextAddress: Address = {
+          ...addressInput,
+          id: `addr-${Date.now()}`,
+        };
+        setAddresses((prev) => [nextAddress, ...prev]);
+        setSelectedAddressId(nextAddress.id);
+      },
+      updateAddress: (updated) => {
+        setAddresses((prev) =>
+          prev.map((addr) => (addr.id === updated.id ? updated : addr))
+        );
+      },
+      completeOrder: (paymentLabel) => {
+        const placedAt = new Date();
+        const estimated = new Date(placedAt);
+        estimated.setDate(estimated.getDate() + 4);
+        const activeAddress =
+          addresses.find((addr) => addr.id === selectedAddressId) ??
+          addresses[0];
+
+        setLastOrder({
+          orderId: `GV-${String(placedAt.getFullYear()).slice(-2)}${String(
+            Math.floor(100000 + Math.random() * 900000)
+          )}`,
+          items: resolvedItems,
+          breakdown,
+          paymentLabel,
+          address: activeAddress,
+          placedAtIso: placedAt.toISOString(),
+          estimatedDeliveryIso: estimated.toISOString(),
+        });
+        dispatch({ type: 'NAVIGATE', screen: 'success' });
+      },
+      finishShopping: () => {
+        setLastOrder(null);
+        dispatch({ type: 'RESET_AFTER_ORDER' });
+      },
     }),
     [
       state.screen,
@@ -436,6 +525,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       state.appliedCouponCode,
       state.couponRemovedNotice,
       breakdown,
+      addresses,
+      selectedAddressId,
+      lastOrder,
     ]
   );
 

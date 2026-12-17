@@ -4,10 +4,14 @@ import { COUPONS } from '../src/data/coupons';
 import { cartReducer, type CartState } from '../src/store/cartStore';
 import {
   calculateBreakdown,
+  detectCardNetwork,
   evaluateCoupon,
+  formatCardNumberGroups,
   formatINR,
   getVariantPricing,
   isCodAllowed,
+  validateExpiry,
+  validateUpiId,
 } from '../src/store/money';
 
 const TEST_NOW = new Date('2026-12-17T12:00:00');
@@ -200,5 +204,26 @@ describe('money & breakdown calculations', () => {
 
     expect(nextState.appliedCouponCode).toBe('WAX15');
     expect(nextState.screen).toBe('bag');
+  });
+
+  it('validates UPI, card network detection, 4-digit grouping, and non-past expiry', () => {
+    expect(validateUpiId('aakshat@okaxis')).toBe(true);
+    expect(validateUpiId('fail@upi')).toBe(true);
+    expect(validateUpiId('bad-upi')).toBe(false);
+    expect(validateUpiId('a@b')).toBe(false);
+
+    expect(formatCardNumberGroups('4111222233334444')).toBe(
+      '4111 2222 3333 4444'
+    );
+    expect(detectCardNetwork('4111 2222')).toBe('Visa');
+    expect(detectCardNetwork('5412 3456')).toBe('Mastercard');
+    expect(detectCardNetwork('6521 5600')).toBe('RuPay');
+    expect(detectCardNetwork('3714 4963')).toBeNull();
+
+    // TEST_NOW is 2026-12-17 (December 2026)
+    expect(validateExpiry('11/26', TEST_NOW)).toBe(false);
+    expect(validateExpiry('12/26', TEST_NOW)).toBe(true);
+    expect(validateExpiry('01/27', TEST_NOW)).toBe(true);
+    expect(validateExpiry('13/27', TEST_NOW)).toBe(false);
   });
 });
