@@ -7,6 +7,14 @@ import {
   type ReactNode,
 } from 'react';
 import { CATALOG, type VariantId } from '../data/catalog';
+import { COUPONS } from '../data/coupons';
+import {
+  calculateBreakdown,
+  reconcileCouponWithBag,
+  resolveBagItems,
+  type PriceBreakdown,
+  type ResolvedBagItem,
+} from './money';
 
 export type Screen = 'listing' | 'bag' | 'coupons' | 'checkout' | 'success';
 
@@ -21,8 +29,9 @@ interface PersistedState {
   appliedCouponCode: string | null;
 }
 
-interface CartState extends PersistedState {
+export interface CartState extends PersistedState {
   screen: Screen;
+  couponRemovedNotice: string | null;
 }
 
 const STORAGE_KEY = 'groove_vault_state_v1';
@@ -52,12 +61,20 @@ function readInitialPersistedState(): PersistedState {
         )
       : [];
 
+    const persistedCoupon =
+      typeof parsed.appliedCouponCode === 'string'
+        ? parsed.appliedCouponCode
+        : null;
+    const { nextCouponCode } = reconcileCouponWithBag(
+      items,
+      CATALOG,
+      persistedCoupon,
+      COUPONS
+    );
+
     return {
       items,
-      appliedCouponCode:
-        typeof parsed.appliedCouponCode === 'string'
-          ? parsed.appliedCouponCode
-          : null,
+      appliedCouponCode: nextCouponCode,
     };
   } catch {
     return { items: [], appliedCouponCode: null };
@@ -71,11 +88,45 @@ function readInitialScreen(): Screen {
   return 'listing';
 }
 
-type Action =
+export type CartAction =
   | { type: 'NAVIGATE'; screen: Screen }
-  | { type: 'ADD_ITEM'; recordId: string; variant: VariantId };
+  | { type: 'ADD_ITEM'; recordId: string; variant: VariantId }
+  | {
+      type: 'UPDATE_QUANTITY';
+      recordId: string;
+      variant: VariantId;
+      quantity: number;
+    }
+  | { type: 'REMOVE_ITEM'; recordId: string; variant: VariantId }
+  | {
+      type: 'CHANGE_VARIANT';
+      recordId: string;
+      oldVariant: VariantId;
+      newVariant: VariantId;
+    }
+  | { type: 'REMOVE_COUPON' }
+  | { type: 'DISMISS_COUPON_NOTICE' };
 
-function cartReducer(state: CartState, action: Action): CartState {
+function applyBagItemsUpdate(
+  state: CartState,
+  nextItems: BagItem[]
+): CartState {
+  const { nextCouponCode, removalNotice } = reconcileCouponWithBag(
+    nextItems,
+    CATALOG,
+    state.appliedCouponCode,
+    COUPONS
+  );
+
+  return {
+    ...state,
+    items: nextItems,
+    appliedCouponCode: nextCouponCode,
+    couponRemovedNotice: removalNotice ?? state.couponRemovedNotice,
+  };
+}
+
+export function cartReducer(state: CartState, action: CartAction): CartState {
   switch (action.type) {
     case 'NAVIGATE':
       return { ...state, screen: action.screen };
@@ -86,26 +137,121 @@ function cartReducer(state: CartState, action: Action): CartState {
           item.recordId === action.recordId && item.variant === action.variant
       );
 
-      if (existingIndex === -1) {
-        return {
-          ...state,
-          items: [
-            ...state.items,
-            { recordId: action.recordId, variant: action.variant, quantity: 1 },
-          ],
-        };
-      }
+      const nextItems =
+        existingIndex === -1
+          ? [
+              ...state.items,
+              { recordId: action.recordId, variant: action.variant, quantity: 1 },
+            ]
+          : state.items.map((item, idx) =>
+              idx === existingIndex
+                ? {
+                    ...item,
+                    quantity: Math.min(MAX_ITEM_QUANTITY, item.quantity + 1),
+                  }
+                : item
+            );
 
-      const nextItems = state.items.map((item, idx) =>
-        idx === existingIndex
-          ? {
-              ...item,
-              quantity: Math.min(MAX_ITEM_QUANTITY, item.quantity + 1),
-            }
-          : item
-      );
-      return { ...state, items: nextItems };
+      return {
+        ...state,
+        items: nextItems,
+        couponRemovedNotice: null,
+      };
     }
+
+    case 'UPDATE_QUANTITY': {
+      const nextItems =
+        action.quantity <= 0
+          ? state.items.filter(
+              (item) =>
+                !(
+                  item.recordId === action.recordId &&
+                  item.variant === action.variant
+                )
+            )
+          : state.items.map((item) =>
+              item.recordId === action.recordId &&
+              item.variant === action.variant
+                ? {
+                    ...item,
+                    quantity: Math.min(MAX_ITEM_QUANTITY, action.quantity),
+                  }
+                : item
+            );
+
+      return applyBagItemsUpdate(state, nextItems);
+    }
+
+    case 'REMOVE_ITEM': {
+      const nextItems = state.items.filter(
+        (item) =>
+          !(
+            item.recordId === action.recordId && item.variant === action.variant
+          )
+      );
+      return applyBagItemsUpdate(state, nextItems);
+    }
+
+    case 'CHANGE_VARIANT': {
+      if (action.oldVariant === action.newVariant) return state;
+
+      const sourceItem = state.items.find(
+        (item) =>
+          item.recordId === action.recordId &&
+          item.variant === action.oldVariant
+      );
+      if (!sourceItem) return state;
+
+      const targetExists = state.items.some(
+        (item) =>
+          item.recordId === action.recordId &&
+          item.variant === action.newVariant
+      );
+
+      // Merge quantities when switching into a variant already present in the bag.
+      const nextItems = targetExists
+        ? state.items
+            .filter(
+              (item) =>
+                !(
+                  item.recordId === action.recordId &&
+                  item.variant === action.oldVariant
+                )
+            )
+            .map((item) =>
+              item.recordId === action.recordId &&
+              item.variant === action.newVariant
+                ? {
+                    ...item,
+                    quantity: Math.min(
+                      MAX_ITEM_QUANTITY,
+                      item.quantity + sourceItem.quantity
+                    ),
+                  }
+                : item
+            )
+        : state.items.map((item) =>
+            item.recordId === action.recordId &&
+            item.variant === action.oldVariant
+              ? { ...item, variant: action.newVariant }
+              : item
+          );
+
+      return applyBagItemsUpdate(state, nextItems);
+    }
+
+    case 'REMOVE_COUPON':
+      return {
+        ...state,
+        appliedCouponCode: null,
+        couponRemovedNotice: null,
+      };
+
+    case 'DISMISS_COUPON_NOTICE':
+      return {
+        ...state,
+        couponRemovedNotice: null,
+      };
 
     default:
       return state;
@@ -115,10 +261,26 @@ function cartReducer(state: CartState, action: Action): CartState {
 interface CartContextValue {
   screen: Screen;
   items: BagItem[];
+  resolvedItems: ResolvedBagItem[];
   totalItemsCount: number;
   appliedCouponCode: string | null;
+  couponRemovedNotice: string | null;
+  breakdown: PriceBreakdown;
   navigate: (screen: Screen) => void;
   addItem: (recordId: string, variant: VariantId) => void;
+  updateQuantity: (
+    recordId: string,
+    variant: VariantId,
+    quantity: number
+  ) => void;
+  removeItem: (recordId: string, variant: VariantId) => void;
+  changeVariant: (
+    recordId: string,
+    oldVariant: VariantId,
+    newVariant: VariantId
+  ) => void;
+  removeCoupon: () => void;
+  dismissCouponNotice: () => void;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -129,6 +291,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return {
       ...persisted,
       screen: readInitialScreen(),
+      couponRemovedNotice: null,
     };
   });
 
@@ -163,22 +326,62 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const resolvedItems = useMemo(
+    () => resolveBagItems(state.items, CATALOG),
+    [state.items]
+  );
+
   const totalItemsCount = useMemo(
     () => state.items.reduce((sum, item) => sum + item.quantity, 0),
     [state.items]
+  );
+
+  const breakdown = useMemo(
+    () =>
+      calculateBreakdown(
+        state.items,
+        CATALOG,
+        state.appliedCouponCode,
+        COUPONS
+      ),
+    [state.items, state.appliedCouponCode]
   );
 
   const value = useMemo<CartContextValue>(
     () => ({
       screen: state.screen,
       items: state.items,
+      resolvedItems,
       totalItemsCount,
       appliedCouponCode: state.appliedCouponCode,
+      couponRemovedNotice: state.couponRemovedNotice,
+      breakdown,
       navigate: (screen) => dispatch({ type: 'NAVIGATE', screen }),
       addItem: (recordId, variant) =>
         dispatch({ type: 'ADD_ITEM', recordId, variant }),
+      updateQuantity: (recordId, variant, quantity) =>
+        dispatch({ type: 'UPDATE_QUANTITY', recordId, variant, quantity }),
+      removeItem: (recordId, variant) =>
+        dispatch({ type: 'REMOVE_ITEM', recordId, variant }),
+      changeVariant: (recordId, oldVariant, newVariant) =>
+        dispatch({
+          type: 'CHANGE_VARIANT',
+          recordId,
+          oldVariant,
+          newVariant,
+        }),
+      removeCoupon: () => dispatch({ type: 'REMOVE_COUPON' }),
+      dismissCouponNotice: () => dispatch({ type: 'DISMISS_COUPON_NOTICE' }),
     }),
-    [state.screen, state.items, totalItemsCount, state.appliedCouponCode]
+    [
+      state.screen,
+      state.items,
+      resolvedItems,
+      totalItemsCount,
+      state.appliedCouponCode,
+      state.couponRemovedNotice,
+      breakdown,
+    ]
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

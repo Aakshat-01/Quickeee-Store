@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { CATALOG } from '../src/data/catalog';
+import { COUPONS } from '../src/data/coupons';
+import { cartReducer, type CartState } from '../src/store/cartStore';
+import {
+  calculateBreakdown,
+  formatINR,
+  getVariantPricing,
+  isCodAllowed,
+} from '../src/store/money';
+
+const TEST_NOW = new Date('2026-12-17T12:00:00');
+
+describe('money & breakdown calculations', () => {
+  it('formats Indian currency without decimal paise', () => {
+    expect(formatINR(1299)).toBe('₹1,299');
+    expect(formatINR(12499)).toBe('₹12,499');
+    expect(formatINR(0)).toBe('₹0');
+  });
+
+  it('applies ₹49 delivery fee at or below ₹999 and free delivery above ₹999', () => {
+    // Late Train to Dadar Standard LP is ₹999 (MRP ₹1,299)
+    const at999 = calculateBreakdown(
+      [{ recordId: 'late-train-dadar', variant: 'standard', quantity: 1 }],
+      CATALOG,
+      null,
+      COUPONS,
+      TEST_NOW
+    );
+    expect(at999.bagSubtotal).toBe(999);
+    expect(at999.deliveryFee).toBe(49);
+    expect(at999.amountForFreeDelivery).toBe(1);
+    expect(at999.payable).toBe(1048);
+
+    // Switching the same ₹999 record to 180g Heavyweight (+₹300) exceeds ₹999
+    const above999 = calculateBreakdown(
+      [{ recordId: 'late-train-dadar', variant: 'heavyweight', quantity: 1 }],
+      CATALOG,
+      null,
+      COUPONS,
+      TEST_NOW
+    );
+    expect(above999.bagSubtotal).toBe(1299);
+    expect(above999.deliveryFee).toBe(0);
+    expect(above999.amountForFreeDelivery).toBe(0);
+    expect(above999.payable).toBe(1299);
+  });
+
+  it('caps percentage coupon discounts at maxDiscount', () => {
+    // Midnight Raga in C Minor Standard LP is ₹2,999; 15% = ₹450 -> capped at ₹300 (WAX15)
+    const capped = calculateBreakdown(
+      [{ recordId: 'midnight-raga-c-minor', variant: 'standard', quantity: 1 }],
+      CATALOG,
+      'WAX15',
+      COUPONS,
+      TEST_NOW
+    );
+    expect(capped.bagSubtotal).toBe(2999);
+    expect(capped.couponDiscount).toBe(300);
+    expect(capped.deliveryFee).toBe(0);
+    expect(capped.payable).toBe(2699);
+    expect(capped.totalSavings).toBe(1000 + 300);
+  });
+
+  it('auto-removes applied coupon with notice when bag subtotal drops below minimum', () => {
+    // 2x Late Train to Dadar = ₹1,998 (>= ₹1,499 min for GROOVE200)
+    const initialState: CartState = {
+      screen: 'bag',
+      items: [{ recordId: 'late-train-dadar', variant: 'standard', quantity: 2 }],
+      appliedCouponCode: 'GROOVE200',
+      couponRemovedNotice: null,
+    };
+
+    const nextState = cartReducer(initialState, {
+      type: 'UPDATE_QUANTITY',
+      recordId: 'late-train-dadar',
+      variant: 'standard',
+      quantity: 1,
+    });
+
+    expect(nextState.items[0].quantity).toBe(1);
+    expect(nextState.appliedCouponCode).toBeNull();
+    expect(nextState.couponRemovedNotice).toContain('GROOVE200');
+    expect(nextState.couponRemovedNotice).toContain('₹1,499');
+  });
+
+  it('merges duplicate line items when changing variant in the bag', () => {
+    const initialState: CartState = {
+      screen: 'bag',
+      items: [
+        { recordId: 'monsoon-nocturne', variant: 'standard', quantity: 1 },
+        { recordId: 'monsoon-nocturne', variant: 'heavyweight', quantity: 2 },
+      ],
+      appliedCouponCode: null,
+      couponRemovedNotice: null,
+    };
+
+    const merged = cartReducer(initialState, {
+      type: 'CHANGE_VARIANT',
+      recordId: 'monsoon-nocturne',
+      oldVariant: 'standard',
+      newVariant: 'heavyweight',
+    });
+
+    expect(merged.items).toHaveLength(1);
+    expect(merged.items[0]).toEqual({
+      recordId: 'monsoon-nocturne',
+      variant: 'heavyweight',
+      quantity: 3,
+    });
+  });
+
+  it('enforces COD strictly under ₹5,000', () => {
+    expect(isCodAllowed(0)).toBe(false);
+    expect(isCodAllowed(4999)).toBe(true);
+    expect(isCodAllowed(5000)).toBe(false);
+
+    // ₹2,499 + ₹2,500 = ₹4,999 -> COD allowed
+    const underCap = calculateBreakdown(
+      [
+        { recordId: 'velvet-horn-sessions', variant: 'standard', quantity: 1 },
+        { recordId: 'feedback-cathedral', variant: 'standard', quantity: 1 },
+      ],
+      CATALOG,
+      null,
+      COUPONS,
+      TEST_NOW
+    );
+    expect(underCap.payable).toBe(4999);
+    expect(isCodAllowed(underCap.payable)).toBe(true);
+
+    // Switching one to 180g Heavyweight (+₹300) -> ₹5,299 -> COD disallowed
+    const overCap = calculateBreakdown(
+      [
+        { recordId: 'velvet-horn-sessions', variant: 'heavyweight', quantity: 1 },
+        { recordId: 'feedback-cathedral', variant: 'standard', quantity: 1 },
+      ],
+      CATALOG,
+      null,
+      COUPONS,
+      TEST_NOW
+    );
+    expect(overCap.payable).toBe(5299);
+    expect(isCodAllowed(overCap.payable)).toBe(false);
+  });
+
+  it('keeps variant MRP, selling price, and discount % consistent', () => {
+    const record = CATALOG[0];
+    const standard = getVariantPricing(record, 'standard');
+    const coloured = getVariantPricing(record, 'coloured');
+
+    expect(coloured.unitPrice).toBe(standard.unitPrice + 500);
+    expect(coloured.unitMrp).toBe(standard.unitMrp + 600);
+    expect(coloured.discountPercent).toBe(
+      Math.round(
+        ((coloured.unitMrp - coloured.unitPrice) / coloured.unitMrp) * 100
+      )
+    );
+  });
+});
