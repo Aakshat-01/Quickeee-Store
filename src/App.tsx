@@ -1,36 +1,52 @@
 import { Footer } from './components/Footer';
-import { CATALOG } from './data/catalog';
-import { COUPONS } from './data/coupons';
+import { Header } from './components/Header';
+import { ListingScreen } from './screens/ListingScreen';
+import { CartProvider, useCart } from './store/cartStore';
 
-export default function App() {
+function StorefrontShell() {
+  const { screen, totalItemsCount, navigate } = useCart();
+
   return (
     <div className="flex min-h-screen flex-col bg-cream text-ink">
-      <header className="border-b-2 border-ink bg-cream">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
-          <span className="font-display text-3xl font-extrabold tracking-tight uppercase">
-            GROOVE <span className="text-accent">VAULT</span>
-          </span>
-          <span className="border border-ink bg-paper px-2.5 py-1 font-mono text-xs uppercase">
-            {CATALOG.length} Pressings • {COUPONS.length} Offers Loaded
-          </span>
-        </div>
-      </header>
+      <Header />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10">
-        <div className="border-2 border-ink bg-paper p-6">
-          <p className="font-mono text-xs uppercase tracking-widest text-accent">
-            Group 1 Scaffold Ready
-          </p>
-          <h1 className="mt-2 font-display text-4xl font-extrabold uppercase tracking-tight sm:text-5xl">
-            Editorial Vinyl Storefront Foundation
-          </h1>
-          <p className="mt-3 max-w-xl text-sm text-ink-muted">
-            Design tokens, typography, persistent footer, 14-record catalog, and 6-coupon dataset are wired and compiling cleanly.
-          </p>
-        </div>
+      <main className="flex-1">
+        {screen === 'listing' ? (
+          <ListingScreen />
+        ) : (
+          <section className="mx-auto max-w-2xl px-4 py-12">
+            <div className="border-2 border-ink bg-paper p-6 shadow-[4px_4px_0px_#141210]">
+              <h1 className="font-display text-3xl font-extrabold uppercase">
+                {totalItemsCount === 0
+                  ? 'Your Bag Is Empty'
+                  : `Your Bag Holds ${totalItemsCount} ${
+                      totalItemsCount === 1 ? 'Pressing' : 'Pressings'
+                    }`}
+              </h1>
+              <p className="mt-2 text-sm text-ink-muted">
+                Browse our 14 curated vinyl pressings to add records or change formats before checkout.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('listing')}
+                className="mt-5 inline-flex min-h-[44px] items-center justify-center border-2 border-ink bg-accent px-5 font-mono text-xs font-semibold uppercase tracking-wider text-paper shadow-[3px_3px_0px_#141210] hover:bg-accent-dark"
+              >
+                Browse Vinyl Catalog
+              </button>
+            </div>
+          </section>
+        )}
       </main>
 
       <Footer />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <CartProvider>
+      <StorefrontShell />
+    </CartProvider>
   );
 }
